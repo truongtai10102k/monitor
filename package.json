@@ -1,0 +1,21 @@
+{
+  "name": "bsc-usdt-deposit-monitor",
+  "version": "1.0.0",
+  "description": "Monitor BSC address for USDT deposits and notify via Telegram",
+  "main": "monitor.js",
+  "type": "module",
+  "scripts": {
+    "start": "node monitor.js",
+    "monitor": "node monitor.js",
+    "pm2:start": "mkdir -p logs && pm2 start ecosystem.config.cjs",
+    "pm2:stop": "pm2 stop usdt-monitor",
+    "pm2:restart": "pm2 restart usdt-monitor",
+    "pm2:logs": "pm2 logs usdt-monitor",
+    "pm2:status": "pm2 status usdt-monitor",
+    "pm2:delete": "pm2 delete usdt-monitor"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "ethers": "^6.13.4"
+  }
+}
