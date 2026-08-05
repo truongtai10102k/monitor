@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ObjectId } from "mongodb";
 import {
+  findUserAccount,
   findUserAddress,
   getValueAtPath,
   updateUserAddress,
@@ -52,6 +53,21 @@ test("rejects missing users and invalid addresses", async () => {
     findUserAddress({ db: fakeDb({ address: "not-an-address" }), userId: USER_ID }),
     /không chứa địa chỉ ví BSC hợp lệ/,
   );
+});
+
+test("reads the current address and balance.usdt for USER_ID", async () => {
+  const account = await findUserAccount({
+    db: fakeDb({
+      address: ADDRESS.toLowerCase(),
+      balance: { usdt: 250.75 },
+    }),
+    userId: USER_ID,
+  });
+
+  assert.deepEqual(account, {
+    address: ADDRESS,
+    usdtBalance: 250.75,
+  });
 });
 
 test("updates the configured address field for USER_ID", async () => {

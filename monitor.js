@@ -3,7 +3,11 @@ import { ethers } from "ethers";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { saveUserAddress, saveUserUsdtBalance } from "./user-address.js";
+import {
+  loadUserAccount,
+  saveUserAddress,
+  saveUserUsdtBalance,
+} from "./user-address.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -15,6 +19,10 @@ const PANCAKE_ROUTER_ADDRESS = "0x10ED43C718714eb63d5aA57B78B54704E256024E";
 const STATE_FILE = path.join(__dirname, "state.json");
 const CHECK_BALANCE_CALLBACK = "check_balance";
 const CHECK_BALANCE_TEXT = "💰 Check balance";
+const CHECK_VAULT_USDT_CALLBACK = "check_vault_usdt";
+const CHECK_VAULT_USDT_TEXT = "🏦 USDT trong Vault";
+const CHECK_USER_ACCOUNT_CALLBACK = "check_user_account";
+const CHECK_USER_ACCOUNT_TEXT = "🔎 Xem address & balance.usdt";
 const UPDATE_USER_ADDRESS_CALLBACK = "update_user_address";
 const UPDATE_USER_ADDRESS_TEXT = "✏️ Cập nhật address USER_ID";
 const UPDATE_USDT_BALANCE_CALLBACK = "update_usdt_balance";
@@ -115,9 +123,15 @@ function formatBalance(rawValue, decimals, maximumFractionDigits = 6) {
 function getInlineActionButtons() {
   return {
     inline_keyboard: [
-      [{ text: CHECK_BALANCE_TEXT, callback_data: CHECK_BALANCE_CALLBACK }],
-      [{ text: UPDATE_USER_ADDRESS_TEXT, callback_data: UPDATE_USER_ADDRESS_CALLBACK }],
-      [{ text: UPDATE_USDT_BALANCE_TEXT, callback_data: UPDATE_USDT_BALANCE_CALLBACK }],
+      [
+        { text: CHECK_BALANCE_TEXT, callback_data: CHECK_BALANCE_CALLBACK },
+        { text: CHECK_VAULT_USDT_TEXT, callback_data: CHECK_VAULT_USDT_CALLBACK },
+      ],
+      [{ text: CHECK_USER_ACCOUNT_TEXT, callback_data: CHECK_USER_ACCOUNT_CALLBACK }],
+      [
+        { text: UPDATE_USER_ADDRESS_TEXT, callback_data: UPDATE_USER_ADDRESS_CALLBACK },
+        { text: UPDATE_USDT_BALANCE_TEXT, callback_data: UPDATE_USDT_BALANCE_CALLBACK },
+      ],
     ],
   };
 }
@@ -125,9 +139,9 @@ function getInlineActionButtons() {
 function getReplyActionButtons() {
   return {
     keyboard: [
-      [{ text: CHECK_BALANCE_TEXT }],
-      [{ text: UPDATE_USER_ADDRESS_TEXT }],
-      [{ text: UPDATE_USDT_BALANCE_TEXT }],
+      [{ text: CHECK_BALANCE_TEXT }, { text: CHECK_VAULT_USDT_TEXT }],
+      [{ text: CHECK_USER_ACCOUNT_TEXT }],
+      [{ text: UPDATE_USER_ADDRESS_TEXT }, { text: UPDATE_USDT_BALANCE_TEXT }],
     ],
     resize_keyboard: true,
     is_persistent: true,
@@ -252,8 +266,9 @@ async function sendTelegramLong(message, options = {}) {
   }
 }
 
-async function runTelegramBot(provider, usdtContract, wallets, actionButtons) {
+async function runTelegramBot(provider, usdtToken, wallets, actionButtons) {
   const allowedChatId = requireEnv("TELEGRAM_CHAT_ID");
+  const usdtContract = usdtToken.contract;
   const pancakeRouter = new ethers.Contract(
     PANCAKE_ROUTER_ADDRESS,
     PANCAKE_ROUTER_ABI,
@@ -283,6 +298,12 @@ async function runTelegramBot(provider, usdtContract, wallets, actionButtons) {
         const isStartCommand = /^\/start(?:@\w+)?(?:\s|$)/i.test(message?.text ?? "");
         const isBalanceButton =
           callback?.data === CHECK_BALANCE_CALLBACK || message?.text === CHECK_BALANCE_TEXT;
+        const isCheckVaultUsdtButton =
+          callback?.data === CHECK_VAULT_USDT_CALLBACK ||
+          message?.text === CHECK_VAULT_USDT_TEXT;
+        const isCheckUserAccountButton =
+          callback?.data === CHECK_USER_ACCOUNT_CALLBACK ||
+          message?.text === CHECK_USER_ACCOUNT_TEXT;
         const isUpdateAddressButton =
           callback?.data === UPDATE_USER_ADDRESS_CALLBACK ||
           message?.text === UPDATE_USER_ADDRESS_TEXT;
@@ -293,6 +314,76 @@ async function runTelegramBot(provider, usdtContract, wallets, actionButtons) {
         if (isStartCommand) {
           pendingUpdateModes.delete(String(telegramUserId));
           await sendTelegram("Chọn chức năng:", { reply_markup: actionButtons });
+          continue;
+        }
+
+        if (isCheckVaultUsdtButton) {
+          pendingUpdateModes.delete(String(telegramUserId));
+          if (callback) {
+            await callTelegram("answerCallbackQuery", {
+              callback_query_id: callback.id,
+              text: "Đang kiểm tra USDT trong Vault...",
+            });
+          }
+          try {
+            const balance = await usdtContract.balanceOf(MONITOR_ADDRESS);
+            await sendTelegram(
+              [
+                "🏦 <b>USDT còn lại trong Vault</b>",
+                "",
+                `📍 Vault: <code>${MONITOR_ADDRESS}</code>`,
+                `💵 Balance: <b>${formatBalance(balance, usdtToken.decimals)} USDT</b>`,
+                `🔗 <a href="https://bscscan.com/token/${USDT_ADDRESS}?a=${MONITOR_ADDRESS}">Xem trên BscScan</a>`,
+              ].join("\n"),
+              { reply_markup: actionButtons },
+            );
+          } catch (err) {
+            console.error(
+              `[${new Date().toISOString()}] Lỗi kiểm tra USDT trong Vault:`,
+              err.message,
+            );
+            await sendTelegram(
+              "❌ Không thể kiểm tra USDT trong Vault lúc này. Vui lòng thử lại.",
+              { reply_markup: actionButtons },
+            );
+          }
+          continue;
+        }
+
+        if (isCheckUserAccountButton) {
+          pendingUpdateModes.delete(String(telegramUserId));
+          if (callback) {
+            await callTelegram("answerCallbackQuery", {
+              callback_query_id: callback.id,
+              text: "Đang tải thông tin...",
+            });
+          }
+          try {
+            const account = await loadUserAccount({
+              uri: requireEnv("MONGODB_URI"),
+              userId: requireEnv("USER_ID"),
+              collectionName: process.env.MONGODB_USER_COLLECTION?.trim() || "users",
+              addressField: process.env.MONGODB_ADDRESS_FIELD?.trim() || "address",
+            });
+            await sendTelegram(
+              [
+                "🔎 <b>Thông tin hiện tại của USER_ID</b>",
+                "",
+                `📍 Address: <code>${account.address}</code>`,
+                `💵 Balance USDT: <b>${account.usdtBalance}</b>`,
+                `🔗 <a href="https://bscscan.com/address/${account.address}">Xem trên BscScan</a>`,
+              ].join("\n"),
+              { reply_markup: actionButtons },
+            );
+          } catch (err) {
+            console.error(
+              `[${new Date().toISOString()}] Lỗi đọc thông tin USER_ID:`,
+              err.message,
+            );
+            await sendTelegram(`❌ ${escapeHtml(err.message)}`, {
+              reply_markup: actionButtons,
+            });
+          }
           continue;
         }
 
@@ -590,8 +681,10 @@ async function main() {
     { reply_markup: actionButtons },
   );
 
-  const usdtContract = tokens.find((token) => token.address.toLowerCase() === USDT_ADDRESS.toLowerCase());
-  void runTelegramBot(provider, usdtContract.contract, wallets, actionButtons);
+  const usdtToken = tokens.find(
+    (token) => token.address.toLowerCase() === USDT_ADDRESS.toLowerCase(),
+  );
+  void runTelegramBot(provider, usdtToken, wallets, actionButtons);
 
   const tick = async () => {
     try {
